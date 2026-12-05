@@ -20,8 +20,18 @@ Decision rule (fitted, validated leave-one-snapshot-out):
     a probability floor — 0.05 for established games, 0.08 for young
     launches (history <= 4 days), whose 2-4 days of data make them
     lottery tickets that need a somewhat stronger signal to earn a pick;
-  * caps by week type: 10 in viral weeks, 6 in normal weeks, 4 in quiet
+  * caps by week type: 10 in viral weeks, 6 in normal weeks, 2 in quiet
     weeks.
+  * quiet-week re-rank: in quiet weeks only 2-4 games break out, and the
+    logistic top ranks are crowded by young lottery tickets (1 day of
+    data, slope 0 / decay 1.0 by construction, yet a high probability).
+    So in quiet weeks the top 10 by probability are re-ranked by a capped
+    30-day projection — visits + level * sum_{t=1..30} (1+r)^t with the
+    daily rate r clamped to [-0.02, +0.08] — and only the top 2 are kept.
+    The projection rewards physical plausibility of reaching 100k visits
+    (a sustained level times a capped growth rate) instead of a noisy
+    fitted slope, and a shorter list wins because the score's denominator
+    grows with list length.
 
 Stdlib only. Deterministic: no randomness, no clock, no network, no I/O
 beyond reading the snapshot and writing the answer.
@@ -69,7 +79,13 @@ THR_VIRAL = 0.85      # week median log-growth at/above -> cap 10
 THR_NORMAL = 0.68     # week median log-growth at/above -> cap 6
 CAP_VIRAL = 10
 CAP_NORMAL = 6
-CAP_QUIET = 4
+CAP_QUIET = 2
+# Projection-rate clamp for the quiet-week re-rank: 8%/day sustained for
+# 30 days is ~10x, so higher fitted slopes on 2-4 days of young data are
+# noise, not signal; the floor keeps a fading game from projecting below
+# its current level.
+PROJ_RCAP = 0.08
+PROJ_RFLOOR = -0.02
 BREAKOUT_VISITS = 100000
 ELIGIBLE_VISITS = 25000
 
@@ -152,6 +168,10 @@ def game_features(game):
         # week-level context, filled in by rank_snapshot()
         "wk_slope": 0.0,
         "wk_grow": 0.0,
+        # raw values for the quiet-week projection re-rank below (not
+        # model features — FEATURES, MU, SD, WEIGHTS stay byte-identical).
+        "level": level,
+        "visits": visits,
     }
 
 
@@ -165,6 +185,20 @@ def breakout_probability(feat):
     if z < -30.0:
         return 0.0
     return 1.0 / (1.0 + math.exp(-z))
+
+
+def projected_visits(feat):
+    """30-day visit projection from the game's recent level and slope.
+
+    proj = visits + level * sum_{t=1..30} (1 + r)^t, with the daily growth
+    rate r clamped to [-0.02, +0.08]. An 8%/day rate sustained for 30 days
+    is already ~10x, so a higher fitted slope on 2-4 days of young data is
+    noise, not signal; the cap keeps the projection physical, and the
+    floor keeps a fading game from projecting below its current level.
+    """
+    r = min(max(feat["slope_act"], PROJ_RFLOOR), PROJ_RCAP)
+    growth = sum((1.0 + r) ** t for t in range(1, 31))
+    return feat["visits"] + feat["level"] * growth
 
 
 def rank_snapshot(snapshot):
@@ -203,11 +237,25 @@ def rank_snapshot(snapshot):
     for gid, feat in eligible:
         feat["wk_slope"] = wk_slope
         feat["wk_grow"] = wk_grow
-        scored.append((breakout_probability(feat), gid, feat["young"]))
+        scored.append((breakout_probability(feat), gid, feat["young"], feat))
     # Highest probability first; game id breaks ties deterministically.
     scored.sort(key=lambda t: (-t[0], t[1]))
-    return [gid for p, gid, yg in scored
-            if p >= (TAU_YOUNG if yg > 0 else TAU)][:cap]
+    kept = [t for t in scored
+            if t[0] >= (TAU_YOUNG if t[2] > 0 else TAU)]
+
+    if cap == CAP_QUIET:
+        # Quiet week: only 2-4 games break out, and the logistic top ranks
+        # are crowded by young lottery tickets (1 day of data, slope 0 /
+        # decay 1.0 by construction, yet a high probability). Re-rank the
+        # top 10 by the physical plausibility of reaching 100k visits —
+        # the capped 30-day projection — and keep only the top 2: the
+        # score's denominator grows with list length, so two strong picks
+        # beat four crowded ones.
+        top10 = kept[:10]
+        top10.sort(key=lambda t: (-projected_visits(t[3]), -t[0], t[1]))
+        return [gid for _, gid, _, _ in top10[:CAP_QUIET]]
+
+    return [gid for p, gid, yg, _ in kept][:cap]
 
 
 def main():
