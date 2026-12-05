@@ -1,0 +1,31 @@
+name: test
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Syntax check
+        run: python -m py_compile main.py tests/test_main.py
+
+      - name: Run entry on the synthetic snapshot
+        run: |
+          rm -rf /tmp/ci_in /tmp/ci_out
+          mkdir -p /tmp/ci_in
+          cp tests/snapshot.json /tmp/ci_in/syn1.in
+          time MAKEFUN_INPUT_DIR=/tmp/ci_in MAKEFUN_OUTPUT_DIR=/tmp/ci_out python3 main.py
+          cat /tmp/ci_out/syn1.out
+          python3 -c "import json; d=json.load(open('/tmp/ci_out/syn1.out')); assert isinstance(d['ranked'], list) and len(d['ranked']) <= 10, d"
+
+      - name: Run test suite (format, eligibility, determinism, runtime < 2 s)
+        run: python -m unittest tests.test_main -v
