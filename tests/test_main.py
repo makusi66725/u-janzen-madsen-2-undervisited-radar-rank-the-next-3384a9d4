@@ -46,6 +46,41 @@ DEAD_WEEK = {
 }
 
 
+# Quiet week: two strong established growers plus young lottery tickets
+# (one huge day, no history). The week median log-growth of the gently
+# declining filler games lands at ~0.64, i.e. a quiet week, so the
+# projection re-rank fires: the ticket has the 2nd-highest probability
+# yet must lose to the growers' sustained level x capped growth.
+def _grower(start, rate, visits, fav, sess, age):
+    return {"daily_visits": [round(start * (1 + rate) ** t) for t in range(14)],
+            "visits": visits, "favorites": fav,
+            "avg_session_min": sess, "days_since_release": age}
+
+
+QUIET_WEEK = {
+    "snapshot_date": "2026-12-05",
+    "games": [
+        dict({"id": "g201", "name": "Steady A", "creator": "a"},
+             **_grower(300, 0.12, 8500, 680, 18.0, 25)),
+        dict({"id": "g202", "name": "Steady B", "creator": "b"},
+             **_grower(250, 0.10, 6500, 520, 17.0, 30)),
+        {"id": "g203", "name": "Ticket One", "creator": "c", "visits": 1800,
+         "favorites": 180, "avg_session_min": 12.0, "days_since_release": 1,
+         "daily_visits": [0] * 13 + [1800]},
+        {"id": "g204", "name": "Ticket Two", "creator": "d", "visits": 2800,
+         "favorites": 280, "avg_session_min": 13.0, "days_since_release": 2,
+         "daily_visits": [0] * 12 + [1400, 1400]},
+    ] + [
+        {"id": f"g2{i + 10:02d}", "name": f"Flat {i}", "creator": "f",
+         "visits": sum(d := [round((300 + (i % 3) * 100) * 0.99 ** t)
+                             for t in range(14)]),
+         "favorites": 200, "avg_session_min": 10.0,
+         "days_since_release": 60, "daily_visits": d}
+        for i in range(30)
+    ],
+}
+
+
 def run_main(input_files):
     """Run main.py on {case_id: snapshot dict}; return {case_id: (out, secs)}."""
     in_dir = tempfile.mkdtemp(prefix="radar-in-")
@@ -93,14 +128,31 @@ class TestMain(unittest.TestCase):
         out, secs = run_main({"syn1": snap})["syn1"]
         check_answer(out, snap)
         ranked = json.loads(out)["ranked"]
-        # The clear steady grower is the top pick; the spike, fading and
-        # weak-launch games are rejected.
-        self.assertEqual(ranked[0], "g101")
-        self.assertIn("g103", ranked)
+        # The snapshot is a quiet week (median log-growth ~0.67), so the
+        # projection re-rank fires and only the top 2 are kept: the young
+        # strong launch g103 (highest capped projection) and the second
+        # established grower g161. The lottery ticket g162 has the
+        # 3rd-highest probability yet loses the re-rank (one day of data,
+        # projection only ~50k), and the spike, fading and weak-launch
+        # games are rejected.
+        self.assertEqual(ranked, ["g103", "g161"])
+        self.assertNotIn("g162", ranked)  # young lottery ticket
         self.assertNotIn("g105", ranked)  # one-day spike
         self.assertNotIn("g106", ranked)  # fading launch burst
         self.assertNotIn("g107", ranked)  # ineligible (52,100 visits)
         self.assertLess(secs, 2.0, "must run in under 2 s per case")
+
+    def test_quiet_week_projection_rerank(self):
+        out, _ = run_main({"quiet": QUIET_WEEK})["quiet"]
+        check_answer(out, QUIET_WEEK)
+        ranked = json.loads(out)["ranked"]
+        # The two established growers win the projection re-rank, in
+        # projection order, and only they are kept (quiet-week cap 2).
+        # The one-day lottery ticket g203 has the 2nd-highest probability
+        # but a ~56k projection, so it must not be picked.
+        self.assertEqual(ranked, ["g201", "g202"])
+        self.assertNotIn("g203", ranked)
+        self.assertNotIn("g204", ranked)
 
     def test_example_shape(self):
         out, _ = run_main({"ex": EXAMPLE})["ex"]
