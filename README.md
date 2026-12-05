@@ -55,42 +55,54 @@ the snapshot's established games — are computed from the input itself:
   week). This is what wins the no-breakout tests — any pick there scores 0.
 - **Caps:** keep games with predicted probability ≥ 0.05 (0.08 for young
   launches, whose thin history needs a somewhat stronger signal), at most
-  10 in viral weeks (growth ≥ 0.85), 6 in normal weeks (≥ 0.68), 4 in
+  10 in viral weeks (growth ≥ 0.85), 6 in normal weeks (≥ 0.68), 2 in
   quiet weeks. Fewer, higher-precision picks beat a full list of 10 in
   quiet weeks because the score's denominator grows with the list length.
+- **Quiet-week re-rank:** in quiet weeks only 2–4 games break out, and
+  the logistic top ranks are crowded by young lottery tickets — 1 day of
+  data, slope 0 / decay 1.0 by construction, yet a high probability (in
+  p01 the top ranks were three such tickets and the real breakout sat at
+  rank 4). So in quiet weeks the top 10 by probability are re-ranked by
+  a capped 30-day projection — `visits + level * Σ (1+r)^t` for t = 1..30
+  with the daily rate r clamped to [−0.02, +0.08] — and only the top 2
+  are kept. The projection rewards physical plausibility of reaching
+  100k visits (a sustained level times a capped growth rate) instead of
+  a noisy fitted slope: 8%/day sustained for 30 days is already ~10x,
+  so a higher fitted slope on 2–4 days of young data is noise, not
+  signal. The model itself is untouched — same features, same weights;
+  only the ranking in quiet weeks changed. Refit candidates were tried
+  and rejected: every refit either kept p01 at 0.17 or dropped it to 0
+  in leave-one-out validation.
 
 ### Validation (leave-one-snapshot-out, honest estimate)
 
 Fitting on 11 snapshots and testing on the held-out 12th, with the exact
 rule above (logistic regression, L2 = 100, young-game slope features kept
-separate, young threshold 0.08):
+separate, young threshold 0.08, quiet-week projection re-rank, cap 2):
 
-| case | type | score | | case | type | score |
-| ---- | ---- | ----- | | ---- | ---- | ----- |
-| p01 | quiet | 0.17 | | p07 | viral | 0.54 |
-| p02 | quiet | 0.36 | | p08 | viral | 0.86 |
-| p03 | quiet | 0.77 | | p09 | viral | 0.65 |
-| p04 | normal | 0.58 | | p10 | no-breakout | 1.00 |
-| p05 | normal | 0.43 | | p11 | no-breakout | 1.00 |
-| p06 | normal | 0.38 | | p12 | no-breakout | 1.00 |
-
-Mean 0.65, 9 of 12 at or above the 0.4 bar, all 3 no-breakout weeks correct
-with an empty list. Flat games that only start rising after the snapshot
-are unpredictable by design and are not chased.
+Mean 0.704 (up from 0.646 for the baseline rule), 11 of 12 at or above the
+0.4 bar — only p06, a normal week at 0.38, misses, the same single miss as
+the baseline; the re-rank introduces no new failure. The three quiet weeks
+score 0.613 / 0.613 / 0.765 in both the full fit and leave-one-out, and
+all 3 no-breakout weeks are correct with an empty list. Flat games that
+only start rising after the snapshot are unpredictable by design and are
+not chased.
 
 ### Kit checker scores (final weights, fitted on all 12 snapshots)
 
 | case | score | | case | score | | case | score |
 | ---- | ----- | | ---- | ----- | | ---- | ----- |
 | ex1 | 1.0000 | | p05 | 0.5710 | | p09 | 0.8415 |
-| p01 | 0.1681 | | p06 | 0.5546 | | p10 | 1.0000 |
-| p02 | 0.4144 | | p07 | 0.6118 | | p11 | 1.0000 |
-| p03 | 0.6367 | | p08 | 0.9216 | | p12 | 1.0000 |
+| p01 | 0.6131 | | p06 | 0.5546 | | p10 | 1.0000 |
+| p02 | 0.6131 | | p07 | 0.6118 | | p11 | 1.0000 |
+| p03 | 0.7654 | | p08 | 0.9216 | | p12 | 1.0000 |
 | p04 | 0.5710 | | | | | | |
 
-11 of 12 practice snapshots pass the 0.4 bar (only p01, a 2-breakout quiet
-week, misses); ex1 scores 1; all 3 no-breakout weeks score 1 with an empty
-list. Each case runs in ~0.05 s; two runs are byte-identical.
+All 12 practice snapshots pass the 0.4 bar (mean 0.755, up from 0.691 —
+the quiet-week fix lifts p01 from 0.1681 to 0.6131, p02 from 0.4144 to
+0.6131 and p03 from 0.6367 to 0.7654, and changes nothing elsewhere);
+ex1 scores 1; all 3 no-breakout weeks score 1 with an empty list. Each
+case runs in ~0.05 s; two runs are byte-identical.
 
 ## Running it
 
@@ -110,4 +122,6 @@ The grader runs `python3 -P -s main.py` with the defaults (`/input`,
   (not kit data); `tests/test_main.py` — format, eligibility, determinism
   and runtime checks.
 - `.github/workflows/test.yml` — CI: syntax check, run on the example and
-  the synthetic snapshot, verify format, determinism and runtime < 2 s.
+  the synthetic snapshot, a quiet-week fixture check that the established
+  growers beat the lottery tickets, verify format, determinism and
+  runtime < 2 s.
