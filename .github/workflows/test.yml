@@ -27,5 +27,37 @@ jobs:
           cat /tmp/ci_out/syn1.out
           python3 -c "import json; d=json.load(open('/tmp/ci_out/syn1.out')); assert isinstance(d['ranked'], list) and len(d['ranked']) <= 10, d"
 
+      - name: Quiet-week fixture (projection re-rank beats lottery tickets)
+        run: |
+          rm -rf /tmp/ci_quiet_in /tmp/ci_quiet_out
+          mkdir -p /tmp/ci_quiet_in
+          python3 - <<'EOF'
+          import json
+          def grower(start, rate, visits, fav, sess, age):
+              return {"daily_visits": [round(start * (1 + rate) ** t) for t in range(14)],
+                      "visits": visits, "favorites": fav,
+                      "avg_session_min": sess, "days_since_release": age}
+          games = [
+              dict({"id": "g201", "name": "Steady A", "creator": "a"},
+                   **grower(300, 0.12, 8500, 680, 18.0, 25)),
+              dict({"id": "g202", "name": "Steady B", "creator": "b"},
+                   **grower(250, 0.10, 6500, 520, 17.0, 30)),
+              {"id": "g203", "name": "Ticket One", "creator": "c", "visits": 1800,
+               "favorites": 180, "avg_session_min": 12.0, "days_since_release": 1,
+               "daily_visits": [0] * 13 + [1800]},
+          ]
+          for i in range(30):
+              start = 300 + (i % 3) * 100
+              d = [round(start * 0.99 ** t) for t in range(14)]
+              games.append({"id": f"g2{i + 10:02d}", "name": f"Flat {i}", "creator": "f",
+                            "visits": sum(d), "favorites": 200, "avg_session_min": 10.0,
+                            "days_since_release": 60, "daily_visits": d})
+          with open("/tmp/ci_quiet_in/quiet.in", "w") as fh:
+              json.dump({"snapshot_date": "2026-12-05", "games": games}, fh)
+          EOF
+          MAKEFUN_INPUT_DIR=/tmp/ci_quiet_in MAKEFUN_OUTPUT_DIR=/tmp/ci_quiet_out python3 main.py
+          cat /tmp/ci_quiet_out/quiet.out
+          python3 -c "import json; d=json.load(open('/tmp/ci_quiet_out/quiet.out')); assert d['ranked'] == ['g201', 'g202'], d"
+
       - name: Run test suite (format, eligibility, determinism, runtime < 2 s)
         run: python -m unittest tests.test_main -v
